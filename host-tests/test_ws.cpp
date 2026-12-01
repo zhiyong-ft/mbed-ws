@@ -253,6 +253,26 @@ static void test_healthy_link_stays()
     EXPECT(disconnects == 0);
 }
 
+// The server closes TCP without a close frame (recv() returns 0)
+static void test_peer_close_disconnects()
+{
+    Fixture fx;
+    fx.connect();
+    fx.s.peerClosed = true;
+    fx.deliver();
+    EXPECT(disconnects == 1);
+    EXPECT(fx.s.closes >= 1);
+}
+
+static void test_recv_error_disconnects()
+{
+    Fixture fx;
+    fx.connect();
+    fx.s.recvError = NSAPI_ERROR_CONNECTION_LOST;
+    fx.deliver();
+    EXPECT(disconnects == 1);
+}
+
 static void test_nothing_to_read_is_not_a_disconnect()
 {
     Fixture fx;
@@ -272,13 +292,66 @@ static void test_ping_send_failure_disconnects()
     EXPECT(disconnects == 1);
 }
 
+// One disconnect callback per connection, however many ways the end shows up
+static void test_one_disconnect_callback()
+{
+    Fixture fx;
+    fx.connect();
+    fx.s.push(frame(WS_CONNECTION_CLOSE_FRAME, ""), 64);
+    fx.deliver();
+    EXPECT(disconnects == 1);
+    fx.s.peerClosed = true;
+    fx.deliver();
+    fx.s.recvError = NSAPI_ERROR_NO_SOCKET;
+    fx.s.peerClosed = false;
+    fx.deliver();
+    fx.run(60000, 1000);
+    fx.c.disconnect();          // as the application does in its own disconnect handling
+    EXPECT(disconnects == 1);
+}
+
+// After a disconnect, send() fails without touching the socket
+static void test_send_after_disconnect()
+{
+    Fixture fx;
+    fx.connect();
+    fx.c.disconnect();
+    int before = fx.s.sendCalls;
+    EXPECT(fx.c.send(WS_TEXT_FRAME, (const uint8_t *)"x", 1) < 0);
+    EXPECT(fx.s.sendCalls == before);
+}
+
+// Reconnecting resets the watchdog and the one-callback rule
+static void test_reconnect_after_disconnect()
+{
+    Fixture fx;
+    fx.connect();
+    fx.s.peerClosed = true;
+    fx.deliver();
+    EXPECT(disconnects == 1);
+    fx.s.peerClosed = false;
+    fx.connect();
+    fx.s.answerPings = true;
+    fx.run(120000);
+    EXPECT(disconnects == 1);
+    fx.s.answerPings = false;
+    fx.run(120000, 1000);
+    EXPECT(disconnects == 2);
+    EXPECT(fx.q.periodicCount() == 0);   // no timers left running after a disconnect
+}
+
 int main()
 {
     test_frames_split_at_every_byte();
     test_dead_link_disconnects();
     test_healthy_link_stays();
+    test_peer_close_disconnects();
+    test_recv_error_disconnects();
     test_nothing_to_read_is_not_a_disconnect();
     test_ping_send_failure_disconnects();
+    test_one_disconnect_callback();
+    test_send_after_disconnect();
+    test_reconnect_after_disconnect();
     printf("%s (%d failures)\n", failures ? "test_ws: FAILED" : "test_ws: OK", failures);
     return failures ? 1 : 0;
 }

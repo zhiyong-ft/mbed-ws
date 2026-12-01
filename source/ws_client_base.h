@@ -140,6 +140,7 @@ public:
         _pong_counter = 0;
         _ping_failure_counter = 0;
         _ping_ev = 0;
+        _connected = false;
         reset_rx_parser();
     }
 
@@ -165,6 +166,13 @@ public:
 
     int connect(ws_callbacks_t *callbacks) {
         _callbacks = callbacks;
+
+        // A connect() without a disconnect() before it: stop the old connection's ping timer
+        _connected = false;
+        if (_ping_ev != 0) {
+            _queue->cancel(_ping_ev);
+            _ping_ev = 0;
+        }
 
         if (_socket) {
             _socket->set_blocking(true);
@@ -292,6 +300,8 @@ public:
         _socket->set_blocking(false);
         _socket->sigio(_queue->event(this, &WebsocketClientBase::handle_socket_sigio));
 
+        _connected = true;
+
         // set ping interval
         _ping_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS, callback(this, &WebsocketClientBase::ping));
 
@@ -308,6 +318,10 @@ public:
 
         if (!_socket) {
             return NSAPI_ERROR_NO_SOCKET;
+        }
+        // After a disconnect the socket is closed: nothing more is written to it
+        if (!_connected) {
+            return NSAPI_ERROR_NO_CONNECTION;
         }
 
         bool use_tx_buffer = true;
@@ -358,16 +372,20 @@ public:
 #endif
 
     /**
-     * Disconnect manually
+     * Disconnect manually. Safe to call more than once; the disconnect callback is not called for it
      */
     void disconnect() {
+        _connected = false;
+
         // stop handling ping/pong
         if (_ping_ev != 0) {
             _queue->cancel(_ping_ev);
             _ping_ev = 0;
         }
 
-        _socket->close(); // ignore return value here...
+        if (_socket) {
+            _socket->close(); // ignore return value here...
+        }
     }
 
     /**
@@ -490,10 +508,14 @@ private:
         return 4;
     }
 
+    // The connection ended (close frame, peer close, socket error, no pongs): one disconnect callback per connection
     void handle_disconnect() {
 #ifdef MBED_WS_DEBUG
         printf("handle_disconnect\n");
 #endif
+        if (!_connected) {
+            return;
+        }
 
         disconnect();
 
@@ -688,20 +710,25 @@ private:
 
         // Drain everything available: sigio is not guaranteed to fire again for data
         // already buffered (e.g. decrypted TLS records larger than rx_buffer)
-        while (_socket) {
+        while (_socket && _connected) {
             nsapi_size_or_error_t r = _socket->recv(rx_buffer, sizeof(rx_buffer));
 #ifdef MBED_WS_DEBUG
-            printf("socket.recv returned %d\n", r); // 0 would be fine, would block would be fine too
+            printf("socket.recv returned %d\n", r);
 #endif
-            if (r <= 0) {
+            if (r == NSAPI_ERROR_WOULD_BLOCK) {
                 break;
+            }
+            // 0: the server closed the connection (without a close frame); below 0: the connection failed
+            if (r <= 0) {
+                handle_disconnect();
+                return;
             }
 
             for (int ix = 0; ix < r; ix++) {
                 if (handle_rx_msg(&_curr_msg, rx_buffer[ix]) == WS_PARSING_DONE) {
                     handle_rx_frame_done();
-                    // handle_disconnect() may have closed the socket, stop parsing stale data
-                    if (_curr_msg.opcode == WS_CONNECTION_CLOSE_FRAME) {
+                    // A close frame (or the rx callback) ended the connection: stop parsing stale data
+                    if (!_connected) {
                         reset_rx_parser();
                         return;
                     }
@@ -763,6 +790,8 @@ private:
     size_t _pong_counter;
     size_t _ping_failure_counter;
     int _ping_ev;
+    // Between a successful connect() and the end of that connection
+    bool _connected;
 
     rx_ws_message_t _curr_msg;
 
