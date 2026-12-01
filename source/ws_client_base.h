@@ -140,7 +140,6 @@ public:
         _pong_counter = 0;
         _ping_failure_counter = 0;
         _ping_ev = 0;
-        _ping_counter_reset_ev = 0;
         reset_rx_parser();
     }
 
@@ -161,10 +160,6 @@ public:
 
         if (_ping_ev != 0) {
             _queue->cancel(_ping_ev);
-        }
-
-        if(_ping_counter_reset_ev != 0) {
-            _queue->cancel(_ping_counter_reset_ev);
         }
     }
 
@@ -299,7 +294,6 @@ public:
 
         // set ping interval
         _ping_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS, callback(this, &WebsocketClientBase::ping));
-        _ping_counter_reset_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS * 3, callback(this, &WebsocketClientBase::resetPingFailureCounter));
 
         return NSAPI_ERROR_OK;
     }
@@ -373,11 +367,6 @@ public:
             _ping_ev = 0;
         }
 
-        if(_ping_counter_reset_ev != 0) {
-            _queue->cancel(_ping_counter_reset_ev);
-            _ping_counter_reset_ev = 0;
-        }
-
         _socket->close(); // ignore return value here...
     }
 
@@ -396,11 +385,6 @@ public:
             _queue->cancel(_ping_ev);
             _ping_ev = 0;
         }
-
-        if(_ping_counter_reset_ev != 0) {
-            _queue->cancel(_ping_counter_reset_ev);
-            _ping_counter_reset_ev = 0;
-        }
     }
 
     /**
@@ -417,7 +401,6 @@ public:
         _ping_counter = _pong_counter = _ping_failure_counter = 0;
 
         _ping_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS, callback(this, &WebsocketClientBase::ping));
-        _ping_counter_reset_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS * 3, callback(this, &WebsocketClientBase::resetPingFailureCounter));
     }
 
 protected:
@@ -519,6 +502,11 @@ private:
         }
     }
 
+    /**
+     * Every MBED_WS_PING_INTERVAL_MS: check the previous ping was answered, then ping again.
+     * Three unanswered pings in a row end the connection (about 4 intervals after the server went quiet);
+     * any pong clears the count (handle_rx_frame_done).
+     */
     void ping() {
         if (_ping_counter != _pong_counter) {
 #ifdef MBED_WS_DEBUG
@@ -528,8 +516,8 @@ private:
             _ping_failure_counter++;
             if(_ping_failure_counter > 2) {
                 handle_disconnect();
+                return;
             }
-            return;
         }
 
         _ping_counter++;
@@ -544,15 +532,6 @@ private:
         }
     }
 
-    void resetPingFailureCounter() {
-
-        if(_ping_failure_counter > 0) {
-#ifdef MBED_WS_DEBUG
-            printf("%llu: ws_ping_failure_counter = %d, reset to 0\n", time(nullptr), _ping_failure_counter);
-#endif
-            _ping_failure_counter = 0;
-        }
-    }
 
     /**
      * Feed one received byte into the frame parser.
@@ -682,6 +661,9 @@ private:
         }
         else if (_curr_msg.opcode == WS_PONG_FRAME) {
             _pong_counter++;
+            // The server is there. This used to be cleared by a 30 s timer instead, which fired before three
+            // failures could add up, so a dead link was never detected
+            _ping_failure_counter = 0;
 #ifdef MBED_WS_DEBUG
             printf("Pong (%u)!\n", _pong_counter);
 #endif
@@ -781,7 +763,6 @@ private:
     size_t _pong_counter;
     size_t _ping_failure_counter;
     int _ping_ev;
-    int _ping_counter_reset_ev;
 
     rx_ws_message_t _curr_msg;
 

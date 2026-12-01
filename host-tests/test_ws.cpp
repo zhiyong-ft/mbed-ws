@@ -232,6 +232,17 @@ static void test_frames_split_at_every_byte()
     }
 }
 
+// A server that never answers: the client gives up after 3 unanswered pings, about 40 s
+static void test_dead_link_disconnects()
+{
+    Fixture fx;
+    fx.connect();
+    fx.run(10 * 60 * 1000, 1000);
+    EXPECT(disconnects == 1);
+    EXPECT(disconnectedAt > 0 && disconnectedAt <= 45000);
+    EXPECT(fx.s.closes >= 1);
+}
+
 // A server that answers every ping keeps the connection, for 10 minutes
 static void test_healthy_link_stays()
 {
@@ -251,11 +262,23 @@ static void test_nothing_to_read_is_not_a_disconnect()
     EXPECT(disconnects == 0);
 }
 
+// A ping that can't be sent ends the connection
+static void test_ping_send_failure_disconnects()
+{
+    Fixture fx;
+    fx.connect();
+    fx.s.sendError = NSAPI_ERROR_CONNECTION_LOST;
+    fx.run(11000, 1000);
+    EXPECT(disconnects == 1);
+}
+
 int main()
 {
     test_frames_split_at_every_byte();
+    test_dead_link_disconnects();
     test_healthy_link_stays();
     test_nothing_to_read_is_not_a_disconnect();
+    test_ping_send_failure_disconnects();
     printf("%s (%d failures)\n", failures ? "test_ws: FAILED" : "test_ws: OK", failures);
     return failures ? 1 : 0;
 }
