@@ -141,6 +141,7 @@ public:
         _ping_failure_counter = 0;
         _ping_ev = 0;
         _connected = false;
+        _discarded_frames = 0;
         reset_rx_parser();
     }
 
@@ -428,6 +429,14 @@ public:
         _ping_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS, callback(this, &WebsocketClientBase::ping));
     }
 
+    /**
+     * Messages dropped because their payload is larger than MBED_WS_RX_PAYLOAD_BUFFER_SIZE, since this client
+     * was created. Each is also logged (printf)
+     */
+    size_t get_discarded_frame_count() const {
+        return _discarded_frames;
+    }
+
 protected:
     virtual nsapi_error_t connect_socket(char *host, uint16_t port) = 0;
 
@@ -702,10 +711,11 @@ private:
             handle_disconnect();
         }
         else if (_curr_msg.payload == nullptr) {
-            // Payload larger than MBED_WS_RX_PAYLOAD_BUFFER_SIZE, it has been discarded
-#ifdef MBED_WS_DEBUG
-            printf("Websocket msg discarded, payload too large (%lu)\n", _curr_msg.payload_len);
-#endif
+            // Payload larger than MBED_WS_RX_PAYLOAD_BUFFER_SIZE, it has been discarded. Logged in every build:
+            // a message the application never sees should leave a trace
+            _discarded_frames++;
+            printf("mbed-ws: message of %lu bytes discarded, larger than the %u byte buffer\r\n",
+                   (unsigned long)_curr_msg.payload_len, (unsigned)MBED_WS_RX_PAYLOAD_BUFFER_SIZE);
         }
         else if (_callbacks && _callbacks->rx_callback) {
             _callbacks->rx_callback(_curr_msg.opcode, _curr_msg.payload, _curr_msg.payload_len);
@@ -805,6 +815,7 @@ private:
     int _ping_ev;
     // Between a successful connect() and the end of that connection
     bool _connected;
+    size_t _discarded_frames;
 
     rx_ws_message_t _curr_msg;
 

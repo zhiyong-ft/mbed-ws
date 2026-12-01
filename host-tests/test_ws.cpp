@@ -228,6 +228,7 @@ static void test_frames_split_at_every_byte()
             EXPECT(received[3].second == "end");
         }
         EXPECT(fx.pongsSent() == 1);
+        EXPECT(fx.c.get_discarded_frame_count() == 2);
         EXPECT(disconnects == 0);
     }
 }
