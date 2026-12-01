@@ -149,10 +149,12 @@ public:
      */
     virtual ~WebsocketClientBase() {
         if (_socket && _we_created_socket) {
+            ScopedLock<rtos::Mutex> lock(_socket_mutex);
             _socket->set_blocking(true);
             _socket->sigio(NULL);
             _socket->close();
             delete _socket;
+            _socket = NULL;
         }
 
         if (_parsed_url) {
@@ -300,7 +302,10 @@ public:
         _socket->set_blocking(false);
         _socket->sigio(_queue->event(this, &WebsocketClientBase::handle_socket_sigio));
 
-        _connected = true;
+        {
+            ScopedLock<rtos::Mutex> lock(_socket_mutex);
+            _connected = true;
+        }
 
         // set ping interval
         _ping_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS, callback(this, &WebsocketClientBase::ping));
@@ -313,8 +318,9 @@ public:
      * ping/pong frames sent by this class on the event queue thread.
      */
     nsapi_error_t send(WS_OPCODE opcode, const uint8_t *data, size_t data_size) {
-        // _tx_buffer is shared, and header + payload of one frame must not interleave with another frame
-        ScopedLock<rtos::Mutex> lock(_tx_mutex);
+        // _tx_buffer is shared, and header + payload of one frame must not interleave with another frame.
+        // The same lock keeps recv() and close() off the socket until the whole frame is out
+        ScopedLock<rtos::Mutex> lock(_socket_mutex);
 
         if (!_socket) {
             return NSAPI_ERROR_NO_SOCKET;
@@ -375,14 +381,15 @@ public:
      * Disconnect manually. Safe to call more than once; the disconnect callback is not called for it
      */
     void disconnect() {
-        _connected = false;
-
         // stop handling ping/pong
         if (_ping_ev != 0) {
             _queue->cancel(_ping_ev);
             _ping_ev = 0;
         }
 
+        // Waits for a frame another thread is sending: the TLS socket must not be closed in the middle of it
+        ScopedLock<rtos::Mutex> lock(_socket_mutex);
+        _connected = false;
         if (_socket) {
             _socket->close(); // ignore return value here...
         }
@@ -428,7 +435,7 @@ private:
     /**
      * Write all bytes to the (non-blocking) socket.
      * Retries on NSAPI_ERROR_WOULD_BLOCK and partial writes until MBED_WS_SEND_TIMEOUT_MS has passed.
-     * Must be called with _tx_mutex held.
+     * Must be called with _socket_mutex held.
      * @return number of bytes sent (== len) or a negative error code
      */
     nsapi_size_or_error_t send_all(const uint8_t *buffer, size_t len) {
@@ -711,7 +718,13 @@ private:
         // Drain everything available: sigio is not guaranteed to fire again for data
         // already buffered (e.g. decrypted TLS records larger than rx_buffer)
         while (_socket && _connected) {
-            nsapi_size_or_error_t r = _socket->recv(rx_buffer, sizeof(rx_buffer));
+            nsapi_size_or_error_t r;
+            {
+                // A TLS socket is one mbedTLS context, which is not thread safe: no recv() while another thread
+                // is in send(). Not held while the bytes are parsed (the rx callback may send)
+                ScopedLock<rtos::Mutex> lock(_socket_mutex);
+                r = _connected ? _socket->recv(rx_buffer, sizeof(rx_buffer)) : (nsapi_size_or_error_t)NSAPI_ERROR_WOULD_BLOCK;
+            }
 #ifdef MBED_WS_DEBUG
             printf("socket.recv returned %d\n", r);
 #endif
@@ -795,8 +808,9 @@ private:
 
     rx_ws_message_t _curr_msg;
 
-    // Serializes send() between application threads and ping/pong on the event queue thread
-    rtos::Mutex _tx_mutex;
+    // Every use of the socket after connect(): send() (a whole frame) from application threads and ping/pong
+    // on the event queue thread, recv() on the event queue thread, close() from either
+    rtos::Mutex _socket_mutex;
 };
 
 #endif // _MBED_WS_WS_REQUEST_BASE_H_

@@ -340,6 +340,28 @@ static void test_reconnect_after_disconnect()
     EXPECT(fx.q.periodicCount() == 0);   // no timers left running after a disconnect
 }
 
+// An application thread is in the middle of a frame (the socket keeps saying "would block") when the server's
+// close frame arrives on the event thread: the socket must not be read or closed while the frame is being
+// written, and nothing may be written to it after it is closed
+static void test_disconnect_waits_for_send_in_progress()
+{
+    Fixture fx;
+    fx.connect();
+    fx.s.callMs = 2;
+    fx.s.sendWouldBlock = 15;            // about 15 x 12 ms in send_all()
+    std::string payload(100, 'p');
+    nsapi_error_t sendResult = 1;
+    std::thread app([&]() { sendResult = fx.c.send(WS_TEXT_FRAME, (const uint8_t *)payload.data(), payload.size()); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    fx.s.push(frame(WS_CONNECTION_CLOSE_FRAME, ""), 64);
+    fx.deliver();
+    app.join();
+    EXPECT(sendResult == NSAPI_ERROR_OK);   // the frame went out whole
+    EXPECT(fx.s.overlaps == 0);
+    EXPECT(fx.s.sendsAfterClose == 0);
+    EXPECT(disconnects == 1);
+}
+
 int main()
 {
     test_frames_split_at_every_byte();
@@ -352,6 +374,7 @@ int main()
     test_one_disconnect_callback();
     test_send_after_disconnect();
     test_reconnect_after_disconnect();
+    test_disconnect_waits_for_send_in_progress();
     printf("%s (%d failures)\n", failures ? "test_ws: FAILED" : "test_ws: OK", failures);
     return failures ? 1 : 0;
 }
