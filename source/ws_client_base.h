@@ -561,8 +561,7 @@ private:
      */
     WS_PARSING_STATE handle_rx_msg(rx_ws_message_t *msg, const uint8_t c) {
 #ifdef MBED_WS_DEBUG
-        printf("handle_rx_msg state=%d
-", msg->state);
+        printf("handle_rx_msg state=%d\n", msg->state);
 #endif
 
         switch (msg->state) {
@@ -581,8 +580,7 @@ private:
                 msg->is_masked = c & 0x80;
                 msg->payload_cur_pos = 0;
 #ifdef MBED_WS_DEBUG
-                printf("WS_PARSING_LEN len=%lu
-", msg->payload_len);
+                printf("WS_PARSING_LEN len=%lu\n", msg->payload_len);
 #endif
                 if (msg->payload_len == 126) {
                     msg->payload_len = 0;
@@ -669,16 +667,14 @@ private:
         }
 
 #ifdef MBED_WS_DEBUG
-        printf("handle_rx_msg now state=%d
-", msg->state);
+        printf("handle_rx_msg now state=%d\n", msg->state);
 #endif
         return msg->state;
     }
 
     void handle_rx_frame_done() {
 #ifdef MBED_WS_DEBUG
-        printf("Websocket msg, opcode=%u, len=%lu, buffered=%c
-", _curr_msg.opcode, _curr_msg.payload_len, _curr_msg.payload ? 'Y' : 'N');
+        printf("Websocket msg, opcode=%u, len=%lu, buffered=%c\n", _curr_msg.opcode, _curr_msg.payload_len, _curr_msg.payload ? 'Y' : 'N');
 #endif
         if (_curr_msg.opcode == WS_PING_FRAME) {
             // send pong back if server asks for it
@@ -687,8 +683,7 @@ private:
         else if (_curr_msg.opcode == WS_PONG_FRAME) {
             _pong_counter++;
 #ifdef MBED_WS_DEBUG
-            printf("Pong (%u)!
-", _pong_counter);
+            printf("Pong (%u)!\n", _pong_counter);
 #endif
         }
         else if (_curr_msg.opcode == WS_CONNECTION_CLOSE_FRAME) {
@@ -698,8 +693,7 @@ private:
         else if (_curr_msg.payload == nullptr) {
             // Payload larger than MBED_WS_RX_PAYLOAD_BUFFER_SIZE, it has been discarded
 #ifdef MBED_WS_DEBUG
-            printf("Websocket msg discarded, payload too large (%lu)
-", _curr_msg.payload_len);
+            printf("Websocket msg discarded, payload too large (%lu)\n", _curr_msg.payload_len);
 #endif
         }
         else if (_callbacks && _callbacks->rx_callback) {
@@ -715,8 +709,7 @@ private:
         while (_socket) {
             nsapi_size_or_error_t r = _socket->recv(rx_buffer, sizeof(rx_buffer));
 #ifdef MBED_WS_DEBUG
-            printf("socket.recv returned %d
-", r); // 0 would be fine, would block would be fine too
+            printf("socket.recv returned %d\n", r); // 0 would be fine, would block would be fine too
 #endif
             if (r <= 0) {
                 break;
