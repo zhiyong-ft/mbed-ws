@@ -140,6 +140,7 @@ public:
         _pong_counter = 0;
         _ping_failure_counter = 0;
         _ping_ev = 0;
+        _ping_interval_ms = MBED_WS_PING_INTERVAL_MS;
         _connected = false;
         _discarded_frames = 0;
         reset_rx_parser();
@@ -309,7 +310,7 @@ public:
         }
 
         // set ping interval
-        _ping_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS, callback(this, &WebsocketClientBase::ping));
+        _ping_ev = _queue->call_every(_ping_interval_ms, callback(this, &WebsocketClientBase::ping));
 
         return NSAPI_ERROR_OK;
     }
@@ -414,6 +415,19 @@ public:
     }
 
     /**
+     * Ping interval for this client, in ms (default MBED_WS_PING_INTERVAL_MS). Set it before connect():
+     * a running timer keeps the interval it was started with. Three unanswered pings end the connection,
+     * so a dead link is noticed after about 4 intervals.
+     */
+    void set_ping_interval(uint32_t ms) {
+        _ping_interval_ms = ms;
+    }
+
+    uint32_t get_ping_interval() const {
+        return _ping_interval_ms;
+    }
+
+    /**
      * Resume the ping/pong disconnect mechanism.
      * This is useful if you have a long running process (e.g. sampling data)
      * that runs at a higher priority than the thread that handles the websocket messages.
@@ -426,7 +440,7 @@ public:
 
         _ping_counter = _pong_counter = _ping_failure_counter = 0;
 
-        _ping_ev = _queue->call_every(MBED_WS_PING_INTERVAL_MS, callback(this, &WebsocketClientBase::ping));
+        _ping_ev = _queue->call_every(_ping_interval_ms, callback(this, &WebsocketClientBase::ping));
     }
 
     /**
@@ -813,6 +827,7 @@ private:
     size_t _pong_counter;
     size_t _ping_failure_counter;
     int _ping_ev;
+    uint32_t _ping_interval_ms;
     // Between a successful connect() and the end of that connection
     bool _connected;
     size_t _discarded_frames;

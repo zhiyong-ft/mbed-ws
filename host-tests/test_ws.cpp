@@ -254,6 +254,49 @@ static void test_healthy_link_stays()
     EXPECT(disconnects == 0);
 }
 
+// A longer ping interval set before connect(): a dead link is noticed after about 4 intervals, not 40 s
+static void test_ping_interval_dead_link()
+{
+    Fixture fx;
+    fx.c.set_ping_interval(30000);
+    EXPECT(fx.c.get_ping_interval() == 30000);
+    fx.connect();
+    fx.run(10 * 60 * 1000, 1000);
+    EXPECT(disconnects == 1);
+    EXPECT(disconnectedAt > 90000 && disconnectedAt <= 125000);
+    // One ping per 30 s until then: 3 unanswered, the 4th tick gives up
+    size_t pings = 0;
+    for (size_t i = 0; i + 1 < fx.s.sent.size(); i++) {
+        if (fx.s.sent[i] == 0x89 && fx.s.sent[i + 1] == 0x80) pings++;
+    }
+    EXPECT(pings == 3);
+}
+
+// A longer ping interval with a live server keeps the connection, and pauses/resumes at the same interval
+static void test_ping_interval_healthy_and_resume()
+{
+    Fixture fx;
+    fx.s.answerPings = true;
+    fx.c.set_ping_interval(30000);
+    fx.connect();
+    fx.run(10 * 60 * 1000);
+    EXPECT(disconnects == 0);
+    fx.c.pause_disconnect_checker();
+    fx.c.resume_disconnect_checker();
+    fx.s.answerPings = false;
+    long long resumedAt = fx.q.now();
+    fx.run(10 * 60 * 1000, 1000);
+    EXPECT(disconnects == 1);
+    EXPECT(disconnectedAt - resumedAt > 90000 && disconnectedAt - resumedAt <= 125000);
+}
+
+// The default stays 10 s
+static void test_ping_interval_default()
+{
+    Fixture fx;
+    EXPECT(fx.c.get_ping_interval() == MBED_WS_PING_INTERVAL_MS);
+}
+
 // The server closes TCP without a close frame (recv() returns 0)
 static void test_peer_close_disconnects()
 {
@@ -368,6 +411,9 @@ int main()
     test_frames_split_at_every_byte();
     test_dead_link_disconnects();
     test_healthy_link_stays();
+    test_ping_interval_dead_link();
+    test_ping_interval_healthy_and_resume();
+    test_ping_interval_default();
     test_peer_close_disconnects();
     test_recv_error_disconnects();
     test_nothing_to_read_is_not_a_disconnect();
