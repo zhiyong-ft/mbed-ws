@@ -71,7 +71,15 @@ protected:
         }
 
         SocketAddress sockAddr;
-        _network->gethostbyname(host, &sockAddr);
+        // Stop on a failed lookup: connecting to an address without an IP made the ESP32 stall for ~20 s
+        // resolving a garbage host name (busy p... to every command)
+        r = _network->gethostbyname(host, &sockAddr);
+        if (r != NSAPI_ERROR_OK) {
+            return r;
+        }
+        if (!sockAddr) {
+            return NSAPI_ERROR_DNS_FAILURE;
+        }
         sockAddr.set_port(port);
 
         return socket->connect(sockAddr);
